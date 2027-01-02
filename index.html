@@ -1,0 +1,122 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Gym tracker</title>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@700&family=Barlow:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--p:#356aa8;--q:#4f86c6;color-scheme:light;--bg:color-mix(in srgb,var(--q) 12%,#fff);--card:color-mix(in srgb,var(--q) 3%,#fff);--ink:#1c2633;--mute:#55606e;--line:color-mix(in srgb,var(--q) 30%,#fff);--blue:var(--p);--soft:color-mix(in srgb,var(--q) 22%,#fff)}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:color-mix(in srgb,var(--q) 10%,#12151a);--card:color-mix(in srgb,var(--q) 14%,#191d24);--ink:#e8edf4;--mute:#a9b4c2;--line:color-mix(in srgb,var(--q) 35%,#232830);--blue:color-mix(in srgb,var(--p) 55%,#fff);--soft:color-mix(in srgb,var(--q) 28%,#1c2129)}}
+.sw{width:36px;height:36px;border-radius:50%;padding:0}.sw.sel{outline:3px solid var(--ink);outline-offset:2px}
+body{margin:0 auto;max-width:640px;padding:16px;background:var(--bg);color:var(--ink);font:16px/1.5 Barlow,sans-serif}
+h1,h2{font-family:'Barlow Condensed',sans-serif;margin:.4em 0;line-height:1.1}h1{font-size:2.4rem}
+section,details{background:var(--card);padding:16px;margin:12px 0;border:1px solid var(--line);border-radius:12px}
+h1{color:var(--blue)}nav button{flex:1;background:var(--soft)}nav .on{background:var(--blue)}
+.ex{font-size:2.2rem}.steps{display:flex;gap:4px}.steps b{flex:1;height:8px;border-radius:4px;background:var(--soft)}.steps .done{background:var(--blue)}.steps .now{outline:2px solid var(--ink)}
+.big{width:100%;padding:14px;margin:8px 0;font-size:1.1rem}
+input,select,button{font:inherit;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);max-width:100%}
+input[type=number]{width:5.5em}button{cursor:pointer;font-weight:600}.on,.go{background:var(--blue);border-color:var(--blue);color:var(--card)}
+nav,.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}
+li{display:flex;justify-content:space-between;gap:8px;border-bottom:1px solid var(--line);padding:6px 0}ul{list-style:none;padding:0}
+small{color:var(--mute)}svg{width:100%;height:160px;overflow:visible}
+#toast{position:fixed;left:16px;right:16px;bottom:calc(16px + env(safe-area-inset-bottom,0px));max-width:600px;margin:auto;padding:14px;border-radius:12px;background:var(--ink);color:var(--bg);font-weight:600;text-align:center}#toast:empty{display:none}
+.sub{display:flex;gap:8px}.sub button{flex:1}svg.lab{height:auto}svg.lab text{fill:var(--ink);font-size:11px}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:6px 4px;border-bottom:1px solid var(--line)}
+</style></head><body>
+<h1>Gym tracker</h1>
+<details id="acc"><summary id="who">Log in to sync across devices</summary>
+<div class="row"><input id="u" placeholder="Username" autocomplete="username"><input id="p" type="password" placeholder="Password (8+ characters)"><button onclick="auth('login')">Log in</button><button onclick="auth('signup')">Create account</button><button onclick="logout()">Log out</button></div><small id="msg"></small></details>
+<details><summary>Colours</summary><div id="theme"></div></details>
+<nav id="nav"></nav><main id="main"></main><div id="toast" role="status"></div>
+<script>
+const API='https://gym-api.bobfreythebeast.workers.dev'; // paste your Cloudflare Worker URL here
+const DAYS=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'],TABS=['Today','Presets','Progress','Body weight'];
+const blank=()=>({plan:{Monday:{n:'Push',x:'Bench press, Overhead press, Triceps pushdown'},Wednesday:{n:'Pull',x:'Deadlift, Barbell row, Biceps curl'},Friday:{n:'Legs',x:'Squat, Leg press, Calf raise'}},lifts:[],body:[]});
+const get=k=>{try{return JSON.parse(localStorage.getItem(k))}catch{return null}},put=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{msg.textContent='This browser is not saving data.'}};
+let user=get('gymUser'),D=get('gym:'+(user?.u||''))||blank(),tab='Today';
+const $=id=>document.getElementById(id),esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const today=()=>new Date().toLocaleDateString('en-CA');
+async function call(action,who,data){const r=await fetch(API,{method:'POST',body:JSON.stringify({action,...who,data})});const j=await r.json();if(!r.ok)throw Error(j.error);return j}
+async function push(){if(!user)return;try{await call('save',user,D);put('gymDirty:'+user.u,false);msg.textContent='Synced.'}catch(e){msg.textContent='Saved on this device only: '+e.message}}
+function save(redraw=true){put('gym:'+(user?.u||''),D);if(user){put('gymDirty:'+user.u,true);if(tab!='Today')push()}if(redraw)render()}
+async function auth(action){
+ if(!API){msg.textContent='Sync is not set up yet. Your data is saved in this browser.';return}
+ const who={u:$('u').value.trim().toLowerCase(),p:$('p').value};
+ try{const j=await call(action,who,action=='signup'?D:undefined);step=wk=null;user=who;put('gymUser',user);
+  const local=get('gym:'+who.u);
+  if(action=='login'&&get('gymDirty:'+who.u)&&local){D=local;await push()}else{if(j.data)D=j.data;put('gym:'+who.u,D)}
+  msg.textContent='Synced.';render()}catch(e){msg.textContent=e.message}}
+function logout(){step=wk=null;user=null;put('gymUser',null);D=get('gym:')||blank();msg.textContent='Logged out.';render()}
+const last=e=>D.lifts.filter(l=>l.e==e).sort((a,b)=>a.d.localeCompare(b.d)).pop();
+let step=null,wk=null,dt=null;
+const sel=()=>dt||today(),noon=d=>new Date(d+'T12:00'),nice=d=>noon(d).toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long'});
+function setDate(d){dt=d&&d<today()?d:null;step=null;render()}
+function shift(n){const d=noon(sel());d.setDate(d.getDate()+n);setDate(d.toLocaleDateString('en-CA'))}
+const isCardio=e=>D.kind?.[e]??(/\b(run|running|jog|jogging|cycle|cycling|bike|swim|swimming|walk|walking|rowing|row machine|elliptical|cross trainer|treadmill|stairmaster)\b/i.test(e)&&!/lunge|carry/i.test(e));
+const desc=l=>l.c?[l.km&&l.km+' km',l.min&&l.min+' min',l.cal&&l.cal+' kcal'].filter(Boolean).join(', '):`${l.w} kg, ${l.s} × ${l.r}`;
+function flip(i){const e=names(wk)[i];(D.kind??={})[e]=!isCardio(e);step=i;save()}
+function presets(){return D.presets??=[1,2,3,4,5,6,0].map(i=>D.plan[DAYS[i]]&&{...D.plan[DAYS[i]],day:DAYS[i]}).filter(p=>p&&p.x.trim()).filter((p,i,a)=>a.findIndex(q=>q.n==p.n&&q.x==p.x)==i).map((p,i)=>({id:'p'+i,n:p.n||p.day,x:p.x}))}
+const names=id=>[...new Set((presets().find(p=>p.id==id)?.x||'').split(',').map(x=>x.trim()).filter(Boolean))];
+function choose(id){D.days??={};if(id)D.days[sel()]=id;else delete D.days[sel()];step=null;save();if(tab=='Today')push()}
+function addPreset(){presets().push({id:'p'+Date.now(),n:'',x:''});save()}
+function setPreset(i,k,v){presets()[i][k]=v;save(false)}
+function delPreset(i){if(confirm('Delete this preset? Logged exercises are kept.')){presets().splice(i,1);save()}}
+const logged=e=>D.lifts.findIndex(l=>l.e==e&&l.d==sel());
+function go(i){step=i;render()}
+let timer;
+function toast(t){clearTimeout(timer);$('toast').textContent=t;timer=setTimeout(()=>$('toast').textContent='',4000)}
+function addLift(i){const e=names(wk)[i];let entry;
+ if(isCardio(e)){const km=+$('km').value,min=+$('min').value,cal=+$('cal').value;if(!(km>0||min>0)||km<0||min<0||cal<0){$('prev').textContent='Enter a distance or time first.';return}entry={d:sel(),e,c:1,km,min,cal}}
+ else{const w=+$('w').value,r=+$('r').value,n=+$('s').value;if($('w').value===''||w<0||r<1||n<1){$('prev').textContent='Enter the weight, sets and reps first.';return}entry={d:sel(),e,w,r,s:n}}
+ const at=logged(e);if(at<0)D.lifts.push(entry);else D.lifts[at]=entry;step=i+1;const done=`✓ Saved ${e}: ${desc(entry)} for ${nice(entry.d)}`;toast(done);save();
+ if(user)push().then(()=>toast(done+(get('gymDirty:'+user.u)?' (on this device only, not synced yet)':' and synced')))}
+function workout(){wk=D.days?.[sel()];const p=presets().find(p=>p.id==wk),rest=wk=='rest',week=noon(sel());week.setDate(week.getDate()-7);const hint=D.days?.[week.toLocaleDateString('en-CA')];
+ let h=`<section><div class="row"><button aria-label="Previous day" onclick="shift(-1)">‹</button><input type="date" aria-label="Workout date" value="${sel()}" max="${today()}" onchange="setDate(this.value)"><button aria-label="Next day" onclick="shift(1)" ${dt?'':'disabled'}>›</button></div><h2>${nice(sel())}</h2>`;
+ if(!p&&!rest)return h+'<p>What did you do?</p>'+[...presets(),{id:'rest',n:'Rest day'}].map(o=>`<button class="big ${o.id==hint?'go':''}" onclick="choose('${o.id}')">${esc(o.n||'Unnamed preset')}${o.id==hint?' (same as last week)':''}</button>`).join('')+'</section>';
+ h+=`<div class="row"><b>${esc(rest?'Rest day':p.n||'Unnamed preset')}</b><button onclick="choose()">Change</button></div>`;
+ const list=names(wk);
+ if(!list.length)return h+`<p>${rest?'Enjoy the rest.':'This preset has no exercises. Add some on the Presets tab.'}</p></section>`;
+ const first=list.findIndex(e=>logged(e)<0),i=step??(first<0?list.length:first);
+ h+=`<div class="steps">${list.map((e,j)=>`<b class="${logged(e)<0?'':'done'} ${j==i?'now':''}"></b>`).join('')}</div>`;
+ if(i>=list.length){const n=list.filter(e=>logged(e)>=0).length;return h+`<h2>Workout finished</h2><p>You logged ${n} of ${list.length} exercises.</p><button onclick="go(${list.length-1})">Back</button></section>`}
+ const e=list[i],c=isCardio(e),x=D.lifts[logged(e)]||D.lifts.filter(y=>y.e==e&&y.d<sel()).sort((a,b)=>a.d.localeCompare(b.d)).pop(),l=x&&!!x.c==c?x:null;
+ return h+`<small>Exercise ${i+1} of ${list.length}</small><h2 class="ex">${esc(e)}</h2><small id="prev">${l?`Last saved: ${desc(l)} on ${l.d}`:'First time logging this one.'}</small>
+ ${c?`<div class="row"><label>Distance (km) <input type="number" id="km" step="0.01" min="0" value="${l?.km||''}"></label><label>Time (min) <input type="number" id="min" step="0.5" min="0" value="${l?.min||''}"></label><label>Calories <input type="number" id="cal" min="0" value="${l?.cal||''}"></label></div>`:`
+ <div class="row"><label>kg <input type="number" id="w" step="0.25" min="0" value="${l?.w??''}"></label><label>Sets <input type="number" id="s" value="${l?.s??3}"></label><label>Reps <input type="number" id="r" value="${l?.r??8}"></label></div>`}
+ <button class="go big" onclick="addLift(${i})">${logged(e)<0?'Done':'Update'}</button>
+ <div class="row">${i?`<button onclick="go(${i-1})">Back</button>`:''}<button onclick="go(${i+1})">Skip</button><button onclick="flip(${i})">Track as ${c?'weights':'cardio'}</button></div></section>`}
+function addBody(){const w=+$('bw').value;if(w<=0)return;const d=$('bd').value;D.body=D.body.filter(b=>b.d!=d).concat({d,w}).sort((a,b)=>a.d.localeCompare(b.d));save()}
+function del(k,i){D[k].splice(i,1);save()}
+function setPlan(day,k,v){(D.plan[day]??={n:'',x:''})[k]=v;save(false)}
+function chart(p,unit='kg'){if(p.length<2)return`<p>${p.map(a=>`${a[1]} ${unit} on ${a[0]}`).join('')||'No entries yet.'}</p><small>A chart appears once you have two different dates.</small>`;const v=p.map(a=>a[1]),lo=Math.min(...v),hi=Math.max(...v),t=p.map(a=>Date.parse(a[0])),span=t.at(-1)-t[0]||1;
+ return`<small>${hi} ${unit}</small><svg viewBox="0 0 300 100" preserveAspectRatio="none"><polyline fill="none" stroke="var(--blue)" stroke-width="3" vector-effect="non-scaling-stroke" points="${p.map((a,i)=>`${(t[i]-t[0])/span*300},${hi==lo?50:100-(a[1]-lo)/(hi-lo)*100}`).join(' ')}"/></svg><small>${lo} ${unit}. ${p[0][0]} to ${p.at(-1)[0]}</small>`}
+const row=(t,k,i)=>`<li><span>${esc(t)}</span><button onclick="del('${k}',${i})">Delete</button></li>`;
+const COLOURS={Blue:'#356aa8',Sage:'#5c7a5a',Pink:'#b03a6b',Red:'#a83a3a',Purple:'#6b4c9a',Orange:'#a8551c',Teal:'#1f7073'};
+function setTheme(k,v){(D.theme??={p:COLOURS.Blue,q:COLOURS.Blue})[k]=v;save();if(tab=='Today')push()}
+function theme(){const t=D.theme||{p:COLOURS.Blue,q:COLOURS.Blue};for(const k of['p','q'])document.documentElement.style.setProperty('--'+k,t[k]);
+ $('theme').innerHTML=[['p','Primary (buttons and headings)'],['q','Secondary (background and panels)']].map(([k,label])=>`<p>${label}</p><div class="row">${Object.entries(COLOURS).map(([n,c])=>`<button class="sw ${t[k]==c?'sel':''}" style="background:${c}" title="${n}" aria-label="${n}" onclick="setTheme('${k}','${c}')"></button>`).join('')}</div>`).join('')}
+let cardio=false,open=null,metric=null;
+function show(c,o=null){cardio=c;open=o;metric=null;render()}
+const round=n=>Math.round(n*100)/100;
+const STR={'Top weight (kg)':[l=>l.w,'max'],'Volume (kg)':[l=>l.w*l.r*l.s,'sum'],'Total reps':[l=>l.r*l.s,'sum']};
+const CAR={'Distance (km)':[l=>l.km||null,'sum'],'Time (min)':[l=>l.min||null,'sum'],'Calories':[l=>l.cal||null,'sum'],'Pace (min/km)':[l=>l.km&&l.min?l.min/l.km:null,'pace']};
+function series(all,[f,how]){const days={};all.forEach(l=>{if(f(l)!=null)(days[l.d]??=[]).push(l)});
+ return Object.keys(days).sort().map(d=>{const a=days[d],v=how=='max'?Math.max(...a.map(f)):how=='pace'?a.reduce((t,l)=>t+l.min,0)/a.reduce((t,l)=>t+l.km,0):a.reduce((t,l)=>t+f(l),0);return[d,round(v)]})}
+const short=d=>noon(d).toLocaleDateString('en-GB',{day:'numeric',month:'short'});
+function labelled(p){if(!p.length)return'<p>Nothing logged for this yet.</p>';const v=p.map(a=>a[1]),lo=Math.min(...v),hi=Math.max(...v),t=p.map(a=>noon(a[0]).getTime()),span=t.at(-1)-t[0],every=Math.ceil(p.length/6);
+ const pt=p.map((a,i)=>[span?25+(t[i]-t[0])/span*290:170,hi==lo?80:130-(a[1]-lo)/(hi-lo)*105,a]);
+ return`<svg class="lab" viewBox="0 0 340 165"><polyline fill="none" stroke="var(--blue)" stroke-width="3" points="${pt.map(q=>q[0]+','+q[1]).join(' ')}"/>${pt.map(([x,y,a],i)=>`<circle cx="${x}" cy="${y}" r="4" fill="var(--blue)"><title>${short(a[0])}: ${a[1]}</title></circle>${(p.length-1-i)%every?'':`<text x="${x}" y="${y-9}" text-anchor="middle">${a[1]}</text>`}`).join('')}<text x="0" y="160">${short(p[0][0])}</text>${span?`<text x="340" y="160" text-anchor="end">${short(p.at(-1)[0])}</text>`:''}</svg>`}
+function progress(){const mine=D.lifts.filter(l=>!!l.c==cardio),names=[...new Set(mine.map(l=>l.e))],set=cardio?CAR:STR;
+ let h=`<div class="sub"><button class="${cardio?'':'on'}" onclick="show(false)">Strength</button><button class="${cardio?'on':''}" onclick="show(true)">Cardio</button></div>`;
+ if(!names.includes(open))return h+(names.map((n,i)=>{const all=mine.filter(l=>l.e==n),m=!cardio?'Top weight (kg)':all.some(l=>l.km)?'Distance (km)':'Time (min)';return`<section onclick="show(${cardio},[...new Set(D.lifts.filter(l=>!!l.c==${cardio}).map(l=>l.e))][${i}])" style="cursor:pointer"><h2>${esc(n)}</h2><small>${m}</small>${chart(series(all,set[m]),'')}<br><button>View details ›</button></section>`}).join('')||`<section>No ${cardio?'cardio':'strength'} exercises logged yet.</section>`);
+ const all=mine.filter(l=>l.e==open),m=metric||Object.keys(set)[0],p=series(all,set[m]),v=p.map(a=>a[1]),pace=set[m][1]=='pace';
+ return h+`<section><button onclick="show(${cardio})">‹ All charts</button><h2>${esc(open)}</h2><div class="row">${Object.keys(set).map(k=>`<button class="${k==m?'on':''}" onclick="metric='${k}';render()">${k}</button>`).join('')}</div>${labelled(p)}
+ ${v.length?`<div class="row"><span>Best: <b>${pace?Math.min(...v):Math.max(...v)}</b></span><span>Average: <b>${round(v.reduce((a,b)=>a+b)/v.length)}</b></span><span>Latest: <b>${v.at(-1)}</b></span><span>Change: <b>${v.at(-1)>v[0]?'+':''}${round(v.at(-1)-v[0])}</b></span></div>`:''}</section>
+ <section><h2>History</h2><ul>${D.lifts.map((l,i)=>[l,i]).filter(([l])=>l.e==open&&!!l.c==cardio).sort((a,b)=>b[0].d.localeCompare(a[0].d)).map(([l,i])=>row(`${l.d}: ${desc(l)}`,'lifts',i)).join('')}</ul></section>`}
+function render(){
+ theme();
+ $('who').textContent=user?'Logged in as '+user.u:'Log in to sync across devices';
+ $('nav').innerHTML=TABS.map(t=>`<button class="${t==tab?'on':''}" onclick="tab='${t}';render()">${t}</button>`).join('');
+ let h='';
+ if(tab=='Today')h=workout();
+ if(tab=='Presets')h='<section><h2>Workout presets</h2><small>Separate exercises with commas.</small>'+presets().map((p,i)=>`<div class="row"><input placeholder="Preset name" value="${esc(p.n)}" onchange="setPreset(${i},'n',this.value)"><button onclick="delPreset(${i})">Delete</button><input style="width:100%" placeholder="Exercises" value="${esc(p.x)}" onchange="setPreset(${i},'x',this.value)"></div>`).join('<hr>')+'<button class="go big" onclick="addPreset()">Add preset</button></section>';
+ if(tab=='Progress')h=progress();
+ if(tab=='Body weight')h=`<section><h2>Body weight</h2><div class="row"><input type="date" id="bd" value="${today()}"><label>kg <input type="number" id="bw" step="0.1"></label><button class="go" onclick="addBody()">Save weight</button></div>${chart(D.body.map(b=>[b.d,b.w]))}<ul>${D.body.map((b,i)=>row(`${b.d}: ${b.w} kg`,'body',i)).reverse().join('')}</ul></section>`;
+ $('main').innerHTML=h;}
+render();if(user&&API)(async()=>{if(get('gymDirty:'+user.u))return push();try{const j=await call('load',user);if(j.data){D=j.data;put('gym:'+user.u,D);render()}}catch(e){msg.textContent=e.message}})();
+</script></body></html>
