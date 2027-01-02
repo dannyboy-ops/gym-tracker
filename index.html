@@ -21,6 +21,7 @@ small{color:var(--mute)}svg{width:100%;height:160px;overflow:visible}
 <h1>Gym tracker</h1>
 <details id="acc"><summary id="who">Log in to sync across devices</summary>
 <div class="row"><input id="u" placeholder="Username" autocomplete="username"><input id="p" type="password" placeholder="Password (8+ characters)"><button onclick="auth('login')">Log in</button><button onclick="auth('signup')">Create account</button><button onclick="logout()">Log out</button></div><small id="msg"></small></details>
+<details id="gymbox"><summary>Gym ID</summary><div id="gym"></div></details>
 <details><summary>Colours</summary><div id="theme"></div></details>
 <nav id="nav"></nav><main id="main"></main><div id="toast" role="status"></div>
 <script>
@@ -37,11 +38,11 @@ function save(redraw=true){put('gym:'+(user?.u||''),D);if(user){put('gymDirty:'+
 async function auth(action){
  if(!API){msg.textContent='Sync is not set up yet. Your data is saved in this browser.';return}
  const who={u:$('u').value.trim().toLowerCase(),p:$('p').value};
- try{const j=await call(action,who,action=='signup'?D:undefined);step=wk=null;user=who;put('gymUser',user);
+ try{const j=await call(action,who,action=='signup'?D:undefined);step=wk=null;showId=false;user=who;put('gymUser',user);
   const local=get('gym:'+who.u);
   if(action=='login'&&get('gymDirty:'+who.u)&&local){D=local;await push()}else{if(j.data)D=j.data;put('gym:'+who.u,D)}
   msg.textContent='Synced.';render()}catch(e){msg.textContent=e.message}}
-function logout(){step=wk=null;user=null;put('gymUser',null);D=get('gym:')||blank();msg.textContent='Logged out.';render()}
+function logout(){step=wk=null;showId=false;user=null;put('gymUser',null);D=get('gym:')||blank();msg.textContent='Logged out.';render()}
 const last=e=>D.lifts.filter(l=>l.e==e).sort((a,b)=>a.d.localeCompare(b.d)).pop();
 let step=null,wk=null,dt=null;
 const sel=()=>dt||today(),noon=d=>new Date(d+'T12:00'),nice=d=>noon(d).toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long'});
@@ -65,6 +66,7 @@ function addLift(i){const e=names(wk)[i];let entry;
  else{const w=+$('w').value,r=+$('r').value,n=+$('s').value;if($('w').value===''||w<0||r<1||n<1){$('prev').textContent='Enter the weight, sets and reps first.';return}entry={d:sel(),e,w,r,s:n}}
  const at=logged(e);if(at<0)D.lifts.push(entry);else D.lifts[at]=entry;step=i+1;const done=`✓ Saved ${e}: ${desc(entry)} for ${nice(entry.d)}`;toast(done);save();
  if(user)push().then(()=>toast(done+(get('gymDirty:'+user.u)?' (on this device only, not synced yet)':' and synced')))}
+function total(){const t=D.lifts.filter(l=>l.d==sel()&&!l.c).reduce((a,l)=>a+l.w*l.r*l.s,0);return t?`<p>Total weight lifted</p><p class="ex"><b>${t.toLocaleString('en-GB')} kg</b></p>`:''}
 function workout(){wk=D.days?.[sel()];const p=presets().find(p=>p.id==wk),rest=wk=='rest',week=noon(sel());week.setDate(week.getDate()-7);const hint=D.days?.[week.toLocaleDateString('en-CA')];
  let h=`<section><div class="row"><button aria-label="Previous day" onclick="shift(-1)">‹</button><input type="date" aria-label="Workout date" value="${sel()}" max="${today()}" onchange="setDate(this.value)"><button aria-label="Next day" onclick="shift(1)" ${dt?'':'disabled'}>›</button></div><h2>${nice(sel())}</h2>`;
  if(!p&&!rest)return h+'<p>What did you do?</p>'+[...presets(),{id:'rest',n:'Rest day'}].map(o=>`<button class="big ${o.id==hint?'go':''}" onclick="choose('${o.id}')">${esc(o.n||'Unnamed preset')}${o.id==hint?' (same as last week)':''}</button>`).join('')+'</section>';
@@ -73,7 +75,7 @@ function workout(){wk=D.days?.[sel()];const p=presets().find(p=>p.id==wk),rest=w
  if(!list.length)return h+`<p>${rest?'Enjoy the rest.':'This preset has no exercises. Add some on the Presets tab.'}</p></section>`;
  const first=list.findIndex(e=>logged(e)<0),i=step??(first<0?list.length:first);
  h+=`<div class="steps">${list.map((e,j)=>`<b class="${logged(e)<0?'':'done'} ${j==i?'now':''}"></b>`).join('')}</div>`;
- if(i>=list.length){const n=list.filter(e=>logged(e)>=0).length;return h+`<h2>Workout finished</h2><p>You logged ${n} of ${list.length} exercises.</p><button onclick="go(${list.length-1})">Back</button></section>`}
+ if(i>=list.length){const n=list.filter(e=>logged(e)>=0).length;return h+`<h2>Workout finished</h2><p>You logged ${n} of ${list.length} exercises.</p>${total()}<button onclick="go(${list.length-1})">Back</button></section>`}
  const e=list[i],c=isCardio(e),x=D.lifts[logged(e)]||D.lifts.filter(y=>y.e==e&&y.d<sel()).sort((a,b)=>a.d.localeCompare(b.d)).pop(),l=x&&!!x.c==c?x:null;
  return h+`<small>Exercise ${i+1} of ${list.length}</small><h2 class="ex">${esc(e)}</h2><small id="prev">${l?`Last saved: ${desc(l)} on ${l.d}`:'First time logging this one.'}</small>
  ${c?`<div class="row"><label>Distance (km) <input type="number" id="km" step="0.01" min="0" value="${l?.km||''}"></label><label>Time (min) <input type="number" id="min" step="0.5" min="0" value="${l?.min||''}"></label><label>Calories <input type="number" id="cal" min="0" value="${l?.cal||''}"></label></div>`:`
@@ -108,7 +110,13 @@ function progress(){const mine=D.lifts.filter(l=>!!l.c==cardio),names=[...new Se
  return h+`<section><button onclick="show(${cardio})">‹ All charts</button><h2>${esc(open)}</h2><div class="row">${Object.keys(set).map(k=>`<button class="${k==m?'on':''}" onclick="metric='${k}';render()">${k}</button>`).join('')}</div>${labelled(p)}
  ${v.length?`<div class="row"><span>Best: <b>${pace?Math.min(...v):Math.max(...v)}</b></span><span>Average: <b>${round(v.reduce((a,b)=>a+b)/v.length)}</b></span><span>Latest: <b>${v.at(-1)}</b></span><span>Change: <b>${v.at(-1)>v[0]?'+':''}${round(v.at(-1)-v[0])}</b></span></div>`:''}</section>
  <section><h2>History</h2><ul>${D.lifts.map((l,i)=>[l,i]).filter(([l])=>l.e==open&&!!l.c==cardio).sort((a,b)=>b[0].d.localeCompare(a[0].d)).map(([l,i])=>row(`${l.d}: ${desc(l)}`,'lifts',i)).join('')}</ul></section>`}
+let showId=false;
+function saveId(){const v=$('gid').value.trim();if(!/^\d{8}$/.test(v)){toast('Your gym ID needs to be 8 digits.');return}D.gymId=v;showId=false;save();if(tab=='Today')push();toast('Gym ID saved')}
+function toggleId(){showId=!showId;render()}
+function gym(){$('gymbox').style.display=user?'':'none';
+ $('gym').innerHTML=!user?'':(D.gymId?`<p class="ex">${showId?esc(D.gymId):'••••••••'}</p><button onclick="toggleId()">${showId?'Hide':'Show'}</button>`:'')+`<div class="row"><input id="gid" inputmode="numeric" maxlength="8" autocomplete="off" placeholder="8-digit ID"><button onclick="saveId()">${D.gymId?'Change':'Save'}</button></div>`}
 function render(){
+ gym();
  theme();
  $('who').textContent=user?'Logged in as '+user.u:'Log in to sync across devices';
  $('nav').innerHTML=TABS.map(t=>`<button class="${t==tab?'on':''}" onclick="tab='${t}';render()">${t}</button>`).join('');
